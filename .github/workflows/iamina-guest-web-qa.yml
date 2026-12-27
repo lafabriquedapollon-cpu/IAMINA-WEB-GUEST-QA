@@ -49,11 +49,11 @@ jobs:
           test "$(git -C product rev-parse HEAD:frontend/lib/features/navigation/d2_guest_shell.dart)" = 1a858fcd6185f43e73650afcd678ceb61f5ae94f
           test "$(git -C product rev-parse HEAD:frontend/pubspec.lock)" = 4fab84f1bdaa55e522131392889056a9e52e4f54
           cat > "$RUNNER_TEMP/guest-qa.sha256" <<'EOF'
-          d678a2d69ca4e1ab7b6dd6d738294d7fbf2e3e5b0b56f9c803dc8c695e3b4f8b  frontend/lib/features/navigation/d2_guest_entry.dart
+          2dd4821d2075b4f8470e188eded1cc8a8df4d0e5949d0229b16cea4c1e3e7cfb  frontend/lib/features/navigation/d2_guest_entry.dart
           16dc5bb4220160c072798080d056b0b2df28c22375f15523a88d30e53ea2af03  frontend/lib/features/navigation/d2_guest_shell.dart
           a8cb3f3029b39435374100eab3f8fec7afb38fa016f62aeccc342b37007c841f  frontend/lib/features/navigation/fictive_demo_screen.dart
           97e8b7b277cd8f8607ba4e34042cf58a145660c6b15eb3976f35642c845c38e7  frontend/tool/iamina_guest_fictive.dart
-          abcb0b828f7972a75a28b9375af99b3cb0462dfaab2bf57a8243a5b1df7d4d06  frontend/test/fictive_demo_test.dart
+          4deaf4308fa1ff0afc1f3d7df900af06019f22f67a1b120003964bae48961f87  frontend/test/fictive_demo_test.dart
           EOF
           {
             echo .github/workflows/iamina-guest-web-qa.yml
