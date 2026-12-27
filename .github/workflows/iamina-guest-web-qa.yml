@@ -9,7 +9,7 @@ jobs:
   qa-web:
     if: github.repository_id == '1513885392' && github.repository == 'lafabriquedapollon-cpu/IAMINA-WEB-GUEST-QA' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       EXPECTED_QA_SHA: '36d8c7446e9e30e552a7549f4a58ed5ed704b267'
       CI: 'true'
@@ -102,3 +102,165 @@ jobs:
           (cd .. && sha256sum --check "$RUNNER_TEMP/guest-qa.sha256")
           sha256sum build/web/index.html build/web/main.dart.js
           echo "QA_FICTIVE_WEB_BUILD_PASS; no clinical, browser-persistence, deployment or admission verdict"
+      - name: Real Chromium guest FUE on compiled loopback
+        working-directory: product/frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/iamina-fue-venv"
+          "$RUNNER_TEMP/iamina-fue-venv/bin/python" -m pip install --disable-pip-version-check 'playwright==1.55.0'
+          "$RUNNER_TEMP/iamina-fue-venv/bin/python" -m playwright install --with-deps chromium
+          "$RUNNER_TEMP/iamina-fue-venv/bin/python" - <<'IAMINA_FUE_PY'
+          import functools
+          import hashlib
+          import http.server
+          import json
+          import re
+          import threading
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          from playwright.sync_api import sync_playwright, expect
+          
+          ROOT = Path("build/web").resolve()
+          KEY = "iamina.qa.guest.fictive.v1"
+          SENTINEL = "iamina.qa.fue.sentinel"
+          OPEN = "Ouvrir la demo fictive non clinique"
+          LABEL1 = "Bienvenue"
+          LABEL2 = "Decouverte"
+          
+          class Static(http.server.SimpleHTTPRequestHandler):
+              def log_message(self, *_):
+                  pass
+          
+              def end_headers(self):
+                  self.send_header("Cache-Control", "no-store")
+                  super().end_headers()
+          
+          server = http.server.ThreadingHTTPServer(
+              ("127.0.0.1", 0), functools.partial(Static, directory=str(ROOT))
+          )
+          thread = threading.Thread(target=server.serve_forever, daemon=True)
+          thread.start()
+          origin = f"http://127.0.0.1:{server.server_address[1]}"
+          blocked, page_errors, http_errors = [], [], []
+          
+          def local_request(route):
+              u = urlsplit(route.request.url)
+              if f"{u.scheme}://{u.netloc}" == origin and route.request.method in ("GET", "HEAD"):
+                  route.continue_()
+              elif u.scheme in ("data", "blob"):
+                  route.continue_()
+              else:
+                  blocked.append((u.scheme, u.hostname or "", route.request.method))
+                  route.abort()
+          
+          def block_socket(ws):
+              blocked.append(("websocket", "", "CONNECT"))
+              ws.close()
+          
+          def watch(page):
+              page.on("pageerror", lambda e: page_errors.append(str(e)[:160]))
+              page.on("response", lambda r: http_errors.append(r.status) if r.status >= 400 else None)
+          
+          def button(page, name):
+              return page.get_by_role("button", name=name, exact=True)
+          
+          def enable_semantics(page):
+              marker = page.locator("flt-semantics-placeholder")
+              # Flutter's own accessibility affordance, not a test-side invocation of app internals.
+              try:
+                  marker.wait_for(state="attached", timeout=10000)
+              except Exception:
+                  pass
+              if marker.count():
+                  marker.click(force=True, timeout=10000)
+          
+          def open_demo(page):
+              enable_semantics(page)
+              entry = button(page, OPEN)
+              expect(entry).to_be_visible(timeout=30000)
+              entry.click(timeout=15000)
+              expect(button(page, LABEL1)).to_be_visible(timeout=15000)
+          
+          def record(page):
+              raw = page.evaluate("(key) => localStorage.getItem(key)", KEY)
+              return None if raw is None else json.loads(raw)
+          
+          def assert_record(page, current, previous):
+              assert record(page) == {"version": 1, "current": current, "previous": previous}
+          
+          def screenshot_digest(page):
+              return hashlib.sha256(page.screenshot()).hexdigest()
+          
+          def exercise(browser, width, height):
+              ctx = browser.new_context(
+                  viewport={"width": width, "height": height}, locale="fr-FR",
+                  service_workers="block", accept_downloads=False,
+              )
+              ctx.route("**/*", local_request)
+              ctx.route_web_socket("**/*", block_socket)
+              try:
+                  page = ctx.new_page()
+                  watch(page)
+                  page.goto(origin + "/", wait_until="load")
+                  # A new, empty browser context; write a non-clinical harness sentinel only.
+                  assert record(page) is None
+                  page.evaluate("([k,v]) => localStorage.setItem(k,v)", [SENTINEL, "intact"])
+                  open_demo(page)
+                  button(page, LABEL1).click()
+                  assert_record(page, LABEL1, None)
+                  button(page, LABEL2).click()
+                  assert_record(page, LABEL2, LABEL1)
+                  # Real browser refresh, then normal UI re-entry.
+                  page.reload(wait_until="load")
+                  open_demo(page)
+                  expect(button(page, LABEL2)).to_be_disabled()
+                  assert_record(page, LABEL2, LABEL1)
+                  proof_after_reload = screenshot_digest(page)
+                  button(page, "Supprimer la carte").click()
+                  assert_record(page, None, LABEL2)
+                  # Close and reopen a real page in the same isolated browser profile.
+                  page.close()
+                  page = ctx.new_page()
+                  watch(page)
+                  page.goto(origin + "/", wait_until="load")
+                  open_demo(page)
+                  expect(button(page, "Restaurer la carte")).to_be_enabled()
+                  assert_record(page, None, LABEL2)
+                  button(page, "Restaurer la carte").click()
+                  assert_record(page, LABEL2, None)
+                  button(page, "Effacer uniquement cette demo").click()
+                  assert record(page) is None
+                  assert page.evaluate("(key) => localStorage.getItem(key)", SENTINEL) == "intact"
+                  back = page.get_by_role("button", name=re.compile(r"^(Retour|Back)$"))
+                  expect(back).to_be_visible(timeout=15000)
+                  back.click()
+                  expect(button(page, OPEN)).to_be_visible(timeout=15000)
+                  button(page, OPEN).click()
+                  expect(button(page, "Restaurer la carte")).to_be_disabled()
+                  assert record(page) is None
+                  assert not blocked, f"blocked outbound requests: {blocked!r}"
+                  assert not page_errors, f"application page errors: {len(page_errors)}"
+                  assert not http_errors, f"HTTP errors: {http_errors!r}"
+                  print(f"FUE_PASS_{width}x{height} storage_reload=PASS close_reopen=PASS "
+                        f"delete_restore_reset=PASS home_return=PASS sentinel=PASS "
+                        f"screenshot_sha256={proof_after_reload}", flush=True)
+              finally:
+                  ctx.close()
+          
+          try:
+              assert (ROOT / "index.html").is_file()
+              assert (ROOT / "main.dart.js").is_file()
+              with sync_playwright() as p:
+                  browser = p.chromium.launch(headless=True)
+                  try:
+                      exercise(browser, 1280, 900)
+                      exercise(browser, 390, 844)
+                  finally:
+                      browser.close()
+              print("IAMINA_QA_GUEST_BROWSER_FUE_PASS 2/2 external_requests=0", flush=True)
+          finally:
+              server.shutdown()
+              server.server_close()
+              thread.join(timeout=5)
+          IAMINA_FUE_PY
