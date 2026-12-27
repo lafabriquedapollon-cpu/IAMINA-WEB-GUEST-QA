@@ -1,22 +1,17 @@
 name: IAMINA QA fictive Web build
 on:
   workflow_dispatch:
-    inputs:
-      expected_qa_sha:
-        description: 'Exact approved QA commit SHA (40 lowercase hex)'
-        required: true
-        type: string
 
 permissions:
   contents: read
 
 jobs:
   qa-web:
-    if: github.repository_id == '1513885392' && github.repository == 'lafabriquedapollon-cpu/IAMINA-WEB-GUEST-QA' && github.ref == 'refs/heads/main' && inputs.expected_qa_sha == github.sha
+    if: github.repository_id == '1513885392' && github.repository == 'lafabriquedapollon-cpu/IAMINA-WEB-GUEST-QA' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      EXPECTED_QA_SHA: ${{ inputs.expected_qa_sha }}
+      EXPECTED_QA_SHA: '36d8c7446e9e30e552a7549f4a58ed5ed704b267'
       CI: 'true'
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
       PUB_ENVIRONMENT: ci
@@ -24,6 +19,7 @@ jobs:
       - name: Checkout QA source only
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: 36d8c7446e9e30e552a7549f4a58ed5ed704b267
           persist-credentials: false
           path: qa
       - name: Read exact public product source
@@ -41,7 +37,10 @@ jobs:
           test "$GITHUB_REPOSITORY" = lafabriquedapollon-cpu/IAMINA-WEB-GUEST-QA
           test "$GITHUB_REF" = refs/heads/main
           [[ "$EXPECTED_QA_SHA" =~ ^[0-9a-f]{40}$ ]]
-          test "$EXPECTED_QA_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
+          test "$GITHUB_WORKFLOW_REF" = lafabriquedapollon-cpu/IAMINA-WEB-GUEST-QA/.github/workflows/iamina-guest-web-qa.yml@refs/heads/main
           test "$(git -C qa rev-parse HEAD)" = "$EXPECTED_QA_SHA"
           test "$(git -C product rev-parse HEAD)" = cb04d0691c4948b8e48a202720915a16babd4354
           test -z "$(git -C product status --porcelain)"
@@ -70,7 +69,8 @@ jobs:
           git -C product status --porcelain | cut -c4- | sort > "$RUNNER_TEMP/guest-qa.changed"
           awk '{print $2}' "$RUNNER_TEMP/guest-qa.sha256" | sort | diff - "$RUNNER_TEMP/guest-qa.changed"
           echo "PRODUCT_SHA=cb04d0691c4948b8e48a202720915a16babd4354"
-          echo "QA_SHA=$GITHUB_SHA"
+          echo "QA_SHA=$EXPECTED_QA_SHA"
+          echo "WORKFLOW_SHA=$GITHUB_SHA"
       - name: Install pinned Flutter public SDK
         shell: bash
         run: |
