@@ -77,8 +77,8 @@ void main() {
   testWidgets('standard guest unchanged, optional demo only when injected', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: D2GuestEntry()));
     expect(find.byKey(const Key('qa-demo-open')), findsNothing);
-    await tester.pumpWidget(MaterialApp(home: D2GuestEntry(
-      demoAction: const Text('Demo marker', key: Key('qa-demo-open')),
+    await tester.pumpWidget(const MaterialApp(home: D2GuestEntry(
+      demoAction: Text('Demo marker', key: Key('qa-demo-open')),
     )));
     expect(find.byKey(const Key('qa-demo-open')), findsOneWidget);
     await tap(tester, 'd2-guest-sign-in');
