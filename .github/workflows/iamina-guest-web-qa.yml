@@ -166,14 +166,21 @@ jobs:
               return page.get_by_role("button", name=name, exact=True)
           
           def enable_semantics(page):
-              marker = page.locator("flt-semantics-placeholder")
-              # Flutter's own accessibility affordance, not a test-side invocation of app internals.
-              try:
-                  marker.wait_for(state="attached", timeout=10000)
-              except Exception:
-                  pass
-              if marker.count():
-                  marker.click(force=True, timeout=10000)
+              # Flutter 3.41.7 desktop accessibility affordance is intentionally
+              # outside the viewport. Its first tab stop accepts Enter through
+              # the engine keyboard binding; do not synthesize a DOM click.
+              if button(page, OPEN).count():
+                  return
+              marker = page.locator('flt-semantics-placeholder[role="button"][tabindex="0"]')
+              marker.wait_for(state="attached", timeout=30000)
+              for _ in range(6):
+                  if marker.evaluate("(node) => node.matches(':focus')"):
+                      break
+                  page.keyboard.press("Tab")
+              expect(marker).to_be_focused(timeout=5000)
+              page.keyboard.press("Enter")
+              expect(marker).to_have_count(0, timeout=15000)
+              print("FUE_ACCESSIBILITY_KEYBOARD_PASS", flush=True)
           
           def open_demo(page):
               enable_semantics(page)
