@@ -72,7 +72,9 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
   Future<void> _submit() async {
     final authenticate = widget.authenticate;
     if (_busy || _verified || authenticate == null || _pending == null ||
-        (_register && !widget.registrationAvailable)) return;
+        (_register && !widget.registrationAvailable)) {
+      return;
+    }
     if (_useNativeFields && _nativeFieldsKey.currentState?.syncBeforeSubmit() != true) {
       setState(() => _failed = true);
       return;
