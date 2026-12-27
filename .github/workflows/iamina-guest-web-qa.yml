@@ -1,0 +1,104 @@
+name: IAMINA QA fictive Web build
+on:
+  workflow_dispatch:
+    inputs:
+      expected_qa_sha:
+        description: 'Exact approved QA commit SHA (40 lowercase hex)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  qa-web:
+    if: github.repository_id == '1513885392' && github.repository == 'lafabriquedapollon-cpu/IAMINA-WEB-GUEST-QA' && github.ref == 'refs/heads/main' && inputs.expected_qa_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      EXPECTED_QA_SHA: ${{ inputs.expected_qa_sha }}
+      CI: 'true'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      PUB_ENVIRONMENT: ci
+    steps:
+      - name: Checkout QA source only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: qa
+      - name: Read exact public product source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: lafabriquedapollon-cpu/IAMINA_MVP
+          ref: cb04d0691c4948b8e48a202720915a16babd4354
+          persist-credentials: false
+          path: product
+      - name: Verify provenance, strict source inventory, apply five files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = 1513885392
+          test "$GITHUB_REPOSITORY" = lafabriquedapollon-cpu/IAMINA-WEB-GUEST-QA
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$EXPECTED_QA_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_QA_SHA" = "$GITHUB_SHA"
+          test "$(git -C qa rev-parse HEAD)" = "$EXPECTED_QA_SHA"
+          test "$(git -C product rev-parse HEAD)" = cb04d0691c4948b8e48a202720915a16babd4354
+          test -z "$(git -C product status --porcelain)"
+          test "$(git -C product rev-parse HEAD:frontend/lib/features/navigation/d2_guest_entry.dart)" = 3da58f0f56d5f691e561b8adcd8c0e956b935255
+          test "$(git -C product rev-parse HEAD:frontend/lib/features/navigation/d2_guest_shell.dart)" = 1a858fcd6185f43e73650afcd678ceb61f5ae94f
+          test "$(git -C product rev-parse HEAD:frontend/pubspec.lock)" = 4fab84f1bdaa55e522131392889056a9e52e4f54
+          cat > "$RUNNER_TEMP/guest-qa.sha256" <<'EOF'
+          d678a2d69ca4e1ab7b6dd6d738294d7fbf2e3e5b0b56f9c803dc8c695e3b4f8b  frontend/lib/features/navigation/d2_guest_entry.dart
+          16dc5bb4220160c072798080d056b0b2df28c22375f15523a88d30e53ea2af03  frontend/lib/features/navigation/d2_guest_shell.dart
+          a8cb3f3029b39435374100eab3f8fec7afb38fa016f62aeccc342b37007c841f  frontend/lib/features/navigation/fictive_demo_screen.dart
+          97e8b7b277cd8f8607ba4e34042cf58a145660c6b15eb3976f35642c845c38e7  frontend/tool/iamina_guest_fictive.dart
+          abcb0b828f7972a75a28b9375af99b3cb0462dfaab2bf57a8243a5b1df7d4d06  frontend/test/fictive_demo_test.dart
+          EOF
+          {
+            echo .github/workflows/iamina-guest-web-qa.yml
+            awk '{print $2}' "$RUNNER_TEMP/guest-qa.sha256"
+          } | sort > "$RUNNER_TEMP/guest-qa.paths"
+          git -C qa ls-files | sort | diff - "$RUNNER_TEMP/guest-qa.paths"
+          (cd qa && sha256sum --check "$RUNNER_TEMP/guest-qa.sha256")
+          while read -r hash path; do
+            test -f "qa/$path"
+            test ! -L "qa/$path"
+            install -D -m 0644 "qa/$path" "product/$path"
+          done < "$RUNNER_TEMP/guest-qa.sha256"
+          (cd product && sha256sum --check "$RUNNER_TEMP/guest-qa.sha256")
+          git -C product status --porcelain | cut -c4- | sort > "$RUNNER_TEMP/guest-qa.changed"
+          awk '{print $2}' "$RUNNER_TEMP/guest-qa.sha256" | sort | diff - "$RUNNER_TEMP/guest-qa.changed"
+          echo "PRODUCT_SHA=cb04d0691c4948b8e48a202720915a16babd4354"
+          echo "QA_SHA=$GITHUB_SHA"
+      - name: Install pinned Flutter public SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone -q --depth=1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-sdk"
+          test "$(git -C "$RUNNER_TEMP/flutter-sdk" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" --version
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" config --no-analytics
+      - name: Dependencies, scoped analysis and fictional tests
+        working-directory: product/frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter --version --machine | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["frameworkVersion"]=="3.41.7" and x["frameworkRevision"]=="cc0734ac716fbb8b90f3f9db8020958b1553afa7", x["frameworkVersion"]'
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.yaml pubspec.lock lib/main.dart
+          flutter analyze --no-pub lib/features/navigation/d2_guest_entry.dart lib/features/navigation/d2_guest_shell.dart lib/features/navigation/fictive_demo_screen.dart tool/iamina_guest_fictive.dart test/fictive_demo_test.dart
+          flutter test --no-pub test/fictive_demo_test.dart
+      - name: Compile isolated guest entry and verify artifact identity
+        working-directory: product/frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/iamina_guest_fictive.dart
+          test -s build/web/index.html
+          test -s build/web/main.dart.js
+          git diff --exit-code -- pubspec.yaml pubspec.lock lib/main.dart
+          (cd .. && sha256sum --check "$RUNNER_TEMP/guest-qa.sha256")
+          sha256sum build/web/index.html build/web/main.dart.js
+          echo "QA_FICTIVE_WEB_BUILD_PASS; no clinical, browser-persistence, deployment or admission verdict"
